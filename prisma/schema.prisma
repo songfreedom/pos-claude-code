@@ -1,0 +1,714 @@
+// POS System Database Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// CORE ENTITIES - Organizations & Locations
+// ============================================
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  nameEn      String?
+  taxId       String?  @unique
+  phone       String?
+  email       String?
+  address     String?
+  logo        String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  stores      Store[]
+  users       User[]
+  customers   Customer[]
+  suppliers   Supplier[]
+  products    Product[]
+
+  @@map("companies")
+}
+
+model Store {
+  id          String   @id @default(cuid())
+  companyId   String
+  code        String   @unique
+  name        String
+  nameEn      String?
+  phone       String?
+  email       String?
+  address     String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  warehouses  Warehouse[]
+  sales       Sale[]
+  stockTransfersFrom StockTransfer[] @relation("FromStore")
+  stockTransfersTo   StockTransfer[] @relation("ToStore")
+  productionOrders   ProductionOrder[]
+
+  @@index([companyId])
+  @@map("stores")
+}
+
+model Warehouse {
+  id          String   @id @default(cuid())
+  storeId     String
+  code        String   @unique
+  name        String
+  nameEn      String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  stocks      Stock[]
+  stockMovements StockMovement[]
+  stockTransfersFrom StockTransfer[] @relation("FromWarehouse")
+  stockTransfersTo   StockTransfer[] @relation("ToWarehouse")
+  stockCounts StockCount[]
+
+  @@index([storeId])
+  @@map("warehouses")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  CASHIER
+  WAREHOUSE_STAFF
+  ACCOUNTANT
+}
+
+model User {
+  id          String   @id @default(cuid())
+  companyId   String
+  email       String   @unique
+  username    String   @unique
+  password    String
+  firstName   String
+  lastName    String
+  role        UserRole
+  phone       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sales       Sale[]
+  stockMovements StockMovement[]
+  stockCounts StockCount[]
+  productionOrders ProductionOrder[]
+
+  @@index([companyId])
+  @@map("users")
+}
+
+// ============================================
+// PRODUCTS & INVENTORY
+// ============================================
+
+enum ProductType {
+  SIMPLE       // ສິນຄ້າທຳມະດາ
+  WEIGHTED     // ສິນຄ້າຊັ່ງນໍ້າໜັກ
+  PACKAGE      // ແພັກເກັດ (ຫຼາຍຊິ້ນລວມກັນ)
+  MANUFACTURED // ສິນຄ້າຜະລິດ
+}
+
+enum UnitType {
+  PIECE   // ຊິ້ນ
+  KG      // ກິໂລກຣາມ
+  GRAM    // ກຣາມ
+  LITER   // ລິດ
+  BOX     // ກ່ອງ
+  PACK    // ແພັກ
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  nameEn      String?
+  description String?
+  parentId    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent      Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryTree")
+  products    Product[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+model Product {
+  id          String      @id @default(cuid())
+  companyId   String
+  categoryId  String?
+  code        String      @unique
+  name        String
+  nameEn      String?
+  description String?
+  type        ProductType @default(SIMPLE)
+  unit        UnitType    @default(PIECE)
+
+  // ລາຄາ
+  costPrice   Decimal     @default(0) @db.Decimal(15, 2)
+  salePrice   Decimal     @default(0) @db.Decimal(15, 2)
+
+  // ສຳລັບສິນຄ້າຊັ່ງນໍ້າໜັກ
+  isWeighted  Boolean     @default(false)
+  weightPerUnit Decimal?  @db.Decimal(10, 3)
+
+  // ບາໂຄດ
+  barcodes    ProductBarcode[]
+
+  // ສຳລັບແພັກເກັດ
+  packageItems PackageItem[]
+  packagedIn   PackageItem[] @relation("PackageProduct")
+
+  // Stock & Images
+  image       String?
+  minStock    Decimal     @default(0) @db.Decimal(15, 3)
+  maxStock    Decimal?    @db.Decimal(15, 3)
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category    Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  stocks      Stock[]
+  saleItems   SaleItem[]
+  stockMovements StockMovement[]
+  promotionItems PromotionProduct[]
+  productionIngredients ProductionIngredient[]
+  productionResults     ProductionOrder[] @relation("ProducedProduct")
+
+  @@index([companyId])
+  @@index([categoryId])
+  @@index([code])
+  @@map("products")
+}
+
+// ບາໂຄດທີ່ຜູກກັບສິນຄ້າ (ສາມາດມີໄດ້ຫຼາຍບາໂຄດຕໍ່ສິນຄ້າ)
+model ProductBarcode {
+  id          String   @id @default(cuid())
+  productId   String
+  barcode     String   @unique
+  isPrimary   Boolean  @default(false)
+
+  // ສຳລັບບາໂຄດຈາກເຄື່ອງຊັ່ງນໍ້າໜັກ
+  isWeightBarcode Boolean @default(false)
+  weightPrefix    String? // Prefix ຂອງບາໂຄດຊັ່ງນໍ້າໜັກ (ເຊັ່ນ: 20, 21, 22)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([barcode])
+  @@map("product_barcodes")
+}
+
+// ແພັກເກັດ - ລວມສິນຄ້າຫຼາຍຊິ້ນເຂົ້າກັນ
+model PackageItem {
+  id          String   @id @default(cuid())
+  packageId   String   // Product ທີ່ເປັນແພັກ
+  productId   String   // Product ທີ່ຢູ່ໃນແພັກ
+  quantity    Decimal  @db.Decimal(15, 3) // ຈຳນວນຕໍ່ 1 ແພັກ
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  package     Product  @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  product     Product  @relation("PackageProduct", fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([packageId, productId])
+  @@index([packageId])
+  @@index([productId])
+  @@map("package_items")
+}
+
+// ============================================
+// STOCK MANAGEMENT
+// ============================================
+
+model Stock {
+  id          String   @id @default(cuid())
+  warehouseId String
+  productId   String
+  quantity    Decimal  @default(0) @db.Decimal(15, 3)
+  reservedQty Decimal  @default(0) @db.Decimal(15, 3) // ຈອງໄວ້
+  availableQty Decimal @default(0) @db.Decimal(15, 3) // quantity - reservedQty
+  updatedAt   DateTime @updatedAt
+
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([warehouseId, productId])
+  @@index([warehouseId])
+  @@index([productId])
+  @@map("stocks")
+}
+
+enum StockMovementType {
+  IN           // ເຂົ້າ
+  OUT          // ອອກ
+  TRANSFER_IN  // ໂອນເຂົ້າ
+  TRANSFER_OUT // ໂອນອອກ
+  ADJUST       // ປັບປຸງ
+  COUNT        // ນັບສາງ
+  SALE         // ຂາຍ
+  RETURN       // ຄືນ
+  PRODUCTION_IN  // ຜະລິດສຳເລັດ
+  PRODUCTION_OUT // ເບີກໄປຜະລິດ
+}
+
+model StockMovement {
+  id          String   @id @default(cuid())
+  warehouseId String
+  productId   String
+  userId      String
+  type        StockMovementType
+  quantity    Decimal  @db.Decimal(15, 3)
+  balanceBefore Decimal @db.Decimal(15, 3)
+  balanceAfter  Decimal @db.Decimal(15, 3)
+  unitPrice   Decimal?  @db.Decimal(15, 2)
+  totalAmount Decimal?  @db.Decimal(15, 2)
+
+  referenceType String? // Sale, StockTransfer, ProductionOrder, etc.
+  referenceId   String?
+
+  note        String?
+  createdAt   DateTime @default(now())
+
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@index([warehouseId])
+  @@index([productId])
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+  @@map("stock_movements")
+}
+
+// ໂອນສິນຄ້າລະຫວ່າງສາງ/ສາຂາ
+enum TransferStatus {
+  PENDING
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+}
+
+model StockTransfer {
+  id              String   @id @default(cuid())
+  transferNumber  String   @unique
+  fromStoreId     String
+  toStoreId       String
+  fromWarehouseId String
+  toWarehouseId   String
+  status          TransferStatus @default(PENDING)
+
+  transferDate    DateTime @default(now())
+  receivedDate    DateTime?
+
+  note            String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  fromStore       Store     @relation("FromStore", fields: [fromStoreId], references: [id])
+  toStore         Store     @relation("ToStore", fields: [toStoreId], references: [id])
+  fromWarehouse   Warehouse @relation("FromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse     Warehouse @relation("ToWarehouse", fields: [toWarehouseId], references: [id])
+  items           StockTransferItem[]
+
+  @@index([fromStoreId])
+  @@index([toStoreId])
+  @@index([status])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id              String   @id @default(cuid())
+  transferId      String
+  productId       String
+  quantity        Decimal  @db.Decimal(15, 3)
+  receivedQty     Decimal  @default(0) @db.Decimal(15, 3)
+
+  transfer        StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([transferId])
+  @@map("stock_transfer_items")
+}
+
+// ນັບສາງ & ປັບປຸງ Stock
+enum StockCountStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+  APPROVED
+}
+
+model StockCount {
+  id          String   @id @default(cuid())
+  countNumber String   @unique
+  warehouseId String
+  userId      String
+  status      StockCountStatus @default(DRAFT)
+  countDate   DateTime @default(now())
+  approvedAt  DateTime?
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+  items       StockCountItem[]
+
+  @@index([warehouseId])
+  @@index([status])
+  @@map("stock_counts")
+}
+
+model StockCountItem {
+  id          String   @id @default(cuid())
+  countId     String
+  productId   String
+  systemQty   Decimal  @db.Decimal(15, 3) // ຈຳນວນໃນລະບົບ
+  countedQty  Decimal  @db.Decimal(15, 3) // ຈຳນວນທີ່ນັບຈິງ
+  difference  Decimal  @db.Decimal(15, 3) // ຄວາມແຕກຕ່າງ
+  note        String?
+
+  count       StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+
+  @@index([countId])
+  @@map("stock_count_items")
+}
+
+// ============================================
+// PRODUCTION / MANUFACTURING
+// ============================================
+
+enum ProductionStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model ProductionOrder {
+  id              String   @id @default(cuid())
+  orderNumber     String   @unique
+  storeId         String
+  productId       String   // ສິນຄ້າທີ່ຈະຜະລິດ
+  userId          String
+  quantity        Decimal  @db.Decimal(15, 3)
+  producedQty     Decimal  @default(0) @db.Decimal(15, 3)
+  status          ProductionStatus @default(PENDING)
+
+  productionDate  DateTime @default(now())
+  completedDate   DateTime?
+  note            String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  store           Store    @relation(fields: [storeId], references: [id])
+  product         Product  @relation("ProducedProduct", fields: [productId], references: [id])
+  user            User     @relation(fields: [userId], references: [id])
+  ingredients     ProductionIngredient[]
+
+  @@index([storeId])
+  @@index([status])
+  @@map("production_orders")
+}
+
+model ProductionIngredient {
+  id          String   @id @default(cuid())
+  orderId     String
+  productId   String   // ວັດຖຸດິບ
+  quantity    Decimal  @db.Decimal(15, 3)
+  usedQty     Decimal  @default(0) @db.Decimal(15, 3)
+
+  order       ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+  @@map("production_ingredients")
+}
+
+// ============================================
+// SALES & POS
+// ============================================
+
+enum SaleStatus {
+  PENDING
+  COMPLETED
+  VOID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CREDIT_CARD
+  BANK_TRANSFER
+  QRCODE
+  CREDIT
+}
+
+model Sale {
+  id          String   @id @default(cuid())
+  saleNumber  String   @unique
+  storeId     String
+  userId      String
+  customerId  String?
+
+  subtotal    Decimal  @default(0) @db.Decimal(15, 2)
+  discount    Decimal  @default(0) @db.Decimal(15, 2)
+  tax         Decimal  @default(0) @db.Decimal(15, 2)
+  total       Decimal  @default(0) @db.Decimal(15, 2)
+
+  paymentMethod PaymentMethod @default(CASH)
+  paidAmount  Decimal  @default(0) @db.Decimal(15, 2)
+  changeAmount Decimal @default(0) @db.Decimal(15, 2)
+
+  status      SaleStatus @default(COMPLETED)
+  saleDate    DateTime @default(now())
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store       Store    @relation(fields: [storeId], references: [id])
+  user        User     @relation(fields: [userId], references: [id])
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  items       SaleItem[]
+  payments    SalePayment[]
+
+  @@index([storeId])
+  @@index([userId])
+  @@index([customerId])
+  @@index([saleDate])
+  @@index([status])
+  @@map("sales")
+}
+
+model SaleItem {
+  id          String   @id @default(cuid())
+  saleId      String
+  productId   String
+  quantity    Decimal  @db.Decimal(15, 3)
+
+  // ສຳລັບສິນຄ້າຊັ່ງນໍ້າໜັກ
+  weight      Decimal? @db.Decimal(10, 3)
+
+  unitPrice   Decimal  @db.Decimal(15, 2)
+  discount    Decimal  @default(0) @db.Decimal(15, 2)
+  subtotal    Decimal  @db.Decimal(15, 2)
+  total       Decimal  @db.Decimal(15, 2)
+
+  promotionId String?
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+  promotion   Promotion? @relation(fields: [promotionId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+  @@map("sale_items")
+}
+
+model SalePayment {
+  id          String   @id @default(cuid())
+  saleId      String
+  method      PaymentMethod
+  amount      Decimal  @db.Decimal(15, 2)
+  reference   String?  // ເລກອ້າງອີງ ສຳລັບການຊຳລະ
+  createdAt   DateTime @default(now())
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@map("sale_payments")
+}
+
+// ============================================
+// PROMOTIONS
+// ============================================
+
+enum PromotionType {
+  PERCENTAGE   // ສ່ວນຫຼຸດເປີເຊັນ
+  FIXED_AMOUNT // ສ່ວນຫຼຸດຈຳນວນເງິນ
+  BUY_X_GET_Y  // ຊື້ X ແຖມ Y
+  BUNDLE       // ຊຸດສິນຄ້າ
+}
+
+model Promotion {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  nameEn      String?
+  description String?
+  type        PromotionType
+
+  // ສ່ວນຫຼຸດ
+  discountPercent Decimal? @db.Decimal(5, 2)
+  discountAmount  Decimal? @db.Decimal(15, 2)
+
+  // Buy X Get Y
+  buyQuantity  Int?
+  getQuantity  Int?
+
+  // ເງື່ອນໄຂ
+  minPurchase  Decimal? @db.Decimal(15, 2)
+  maxDiscount  Decimal? @db.Decimal(15, 2)
+
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products    PromotionProduct[]
+  saleItems   SaleItem[]
+
+  @@index([code])
+  @@index([startDate, endDate])
+  @@map("promotions")
+}
+
+model PromotionProduct {
+  id          String   @id @default(cuid())
+  promotionId String
+  productId   String
+
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, productId])
+  @@index([promotionId])
+  @@index([productId])
+  @@map("promotion_products")
+}
+
+// ============================================
+// CUSTOMERS & SUPPLIERS
+// ============================================
+
+model Customer {
+  id          String   @id @default(cuid())
+  companyId   String
+  code        String   @unique
+  name        String
+  nameEn      String?
+  phone       String?
+  email       String?
+  taxId       String?
+  address     String?
+
+  creditLimit Decimal  @default(0) @db.Decimal(15, 2)
+  balance     Decimal  @default(0) @db.Decimal(15, 2) // ລູກໜີ້
+
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sales       Sale[]
+  receivables AccountReceivable[]
+
+  @@index([companyId])
+  @@index([code])
+  @@map("customers")
+}
+
+model Supplier {
+  id          String   @id @default(cuid())
+  companyId   String
+  code        String   @unique
+  name        String
+  nameEn      String?
+  phone       String?
+  email       String?
+  taxId       String?
+  address     String?
+
+  balance     Decimal  @default(0) @db.Decimal(15, 2) // ເຈົ້າໜີ້
+
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payables    AccountPayable[]
+
+  @@index([companyId])
+  @@index([code])
+  @@map("suppliers")
+}
+
+// ============================================
+// ACCOUNTING - AR/AP
+// ============================================
+
+enum TransactionType {
+  INVOICE
+  PAYMENT
+  CREDIT_NOTE
+  DEBIT_NOTE
+}
+
+model AccountReceivable {
+  id          String   @id @default(cuid())
+  customerId  String
+  docNumber   String   @unique
+  type        TransactionType
+  amount      Decimal  @db.Decimal(15, 2)
+  paidAmount  Decimal  @default(0) @db.Decimal(15, 2)
+  balance     Decimal  @db.Decimal(15, 2)
+  dueDate     DateTime?
+  paidDate    DateTime?
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  customer    Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+  @@index([dueDate])
+  @@map("account_receivables")
+}
+
+model AccountPayable {
+  id          String   @id @default(cuid())
+  supplierId  String
+  docNumber   String   @unique
+  type        TransactionType
+  amount      Decimal  @db.Decimal(15, 2)
+  paidAmount  Decimal  @default(0) @db.Decimal(15, 2)
+  balance     Decimal  @db.Decimal(15, 2)
+  dueDate     DateTime?
+  paidDate    DateTime?
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+
+  @@index([supplierId])
+  @@index([dueDate])
+  @@map("account_payables")
+}
